@@ -2,135 +2,190 @@
 
 **English** | [简体中文](README.md)
 
-On server startup this mod rewrites the item template table's `InsuranceDisabled` flag, so that **every key**, **every container with storage grids**, and **every item in the explicit list** can no longer be insured in the client insurance UI. It also clears existing insurance policies stored in profiles.
+A **server-only** SPT mod: marks **keys** and **containers** as **non-insurable**, so death actually costs you the gear.
+
+> ⚠️ **Purpose: this is a difficulty mod, not a bug fix.**
+> It *deliberately* makes keys, secure containers, doc bags, item/weapon cases, THICC cases and similar containers non-insurable — death means loss, forcing risk awareness and careful loadout planning. If you want a looser experience, turn the switches off in `config.json` instead of treating it as a malfunction.
 
 ---
 
 ## What it does
 
-- All keys (including mod-added keys that are "clones whose `parentId` points at a key node") → not insurable
-- All containers with storage grids (backpacks, rigs, secure containers, boxes, …; zero-area display-only items excluded) → not insurable
-- Templates of container contents (the explicit list in `insure-targets.json`) → not insurable
-- Existing insurance policies in profiles → cleared on startup (`InsuranceList` persisted empty + in-memory policy reset)
-- Only `InsuranceDisabled` is touched; `items.json` is never written and no other property is modified
+On server startup it rewrites `InsuranceDisabled` in the in-memory item template table, so the following items become **unselectable / non-insurable** in the client insurance UI:
 
-## Server-side only — no client install needed
+| Category | Blocked | Notes |
+| --- | --- | --- |
+| All **keys** | ✅ yes | Includes mod-added keys via cloned templates whose `parentId` points at a key node; resolved by ancestor chain, never by name |
+| All **containers** (have storage grids) | ✅ yes | Secure containers (SICC / Kappa / WZ), Docbag, item case, weapon case, med case, ammo case, money case, pistol case, THICC cases, … |
+| Entries in `insure-targets.json` | ✅ yes | Fallback list for container contents whose templates are not direct children of any container |
+| **Backpacks** | ❌ no | Difficulty without annoyance |
+| **Rigs / armored rigs** | ❌ no | Both share one base class and are released together |
+| **Pockets** | ❌ no | Built-in character container |
+| Ordinary gear / ammo / meds / weapons | ❌ no | Untouched |
 
-This is a **pure server-side mod** with no client component:
+And: **existing insurance policies are cleared** (`InsuranceList` wiped on disk + in-memory policies reset) so old policies cannot linger.
+
+Only the `InsuranceDisabled` field is touched; `items.json` is **never written**, no other property is modified, and everything happens in server memory — restart the server and it is back to vanilla.
+
+## Server-required, optional F12 toggle plugin on the client
 
 | Evidence | Meaning |
 | --- | --- |
-| `TargetFramework` is `net10.0` | SPT server plugin framework (the client is Unity/IL2CPP, not .NET 10) |
-| References only `SPTarkov.Server.Core` / `SPTarkov.DI` / `SPTarkov.Common` | Server-side assemblies only |
-| No `BepInEx`, `Assembly-CSharp` or `Client.dll` anywhere | Zero client footprint in this repository |
+| `TargetFramework=net10.0` | SPT server plugin framework (the client is Unity/IL2CPP, not .NET 10) |
+| References `SPTarkov.Server.Core` / `SPTarkov.DI` / `SPTarkov.Common` only | all server assemblies |
 
-**Nothing has to be installed on the client** — the stock SPT client is enough. The server patches its in-memory template table during `PostLoad`; the client fetches that same table via `/client/items` on login, and the insurance UI reads the very same field. Every player on the server benefits.
+The server patches the table at `PostLoad`; the client fetches the same data via `/client/items` on login, and the insurance screen reads that very field. Applies to every player on the server.
+
+**Nothing on the client is required** — the stock SPT client is enough. If you want an in-game F12 toggle, drop in the optional plugin from `client/` (see below); it only reads/writes the server's `enabled` field and touches no game logic.
 
 ## Installation
 
-1. Put the build output (or the built source output) into:
+1. Drop the build output into:
 
    ```text
    <SPT root>\SPT_Runtime\user\mods\NoInsureFilter\
    ```
 
-   The folder needs: `NoInsureFilter.dll`, `config.json`, `insure-targets.json`. `package.json` may be included too (human-readable metadata; SPT 4.1.6 does not read it).
+   At minimum: `NoInsureFilter.dll`, `config.json`, `insure-targets.json`. `package.json` may be included (human-readable metadata; SPT 4.1.6 does not read it).
 
-2. Restart the SPT server. **A server restart is required** — the mod only runs at server startup.
+2. Restart the SPT server — the mod only runs on server startup.
 
-3. Log the client in again (to rebuild the template cache); the insurance UI then reflects the change.
+3. Re-login once on the client (template cache rebuild); the insurance screen then reflects it.
 
-> Only one dll is loaded: SPT treats every dll in a mod folder as a mod, so do not drop dependency dlls in there.
+4. (Optional) For an in-game F12 toggle: copy the built `NoInsureFilter.Client.dll` from `client/NoInsureFilter.Client` into
+
+   ```text
+   <SPT root>\BepInEx\plugins\NoInsureFilter\
+   ```
+
+   Start the game and press F12 to find **NoInsureFilter Client** in BepInEx ConfigurationManager.
+   (A change made in F12 also needs a **server restart** to take effect — see "In-game toggle".)
+
+> Only `NoInsureFilter.dll` is loaded: SPT treats **every** dll in a mod folder as a mod, so never drop dependency dlls in there.
 
 ## Usage
 
-### When does it take effect
+### When it applies
 
-- Server startup: one patching pass plus policy clearing (`OnLoad`)
-- The first few update ticks re-check (`IOnUpdate`) in case another mod injects items after `PostLoad`
-- The client must log in again to receive the new template table; restarting the server restores vanilla behaviour (all changes are in memory)
+- Once at server startup: patch + clear policies (`OnLoad`, `OnLoadOrder.PostLoad`, i.e. after all mods injected)
+- Re-checked during the first few updates (`IOnUpdate`) in case another mod injects items after `PostLoad`
+- The client must re-login to receive the new templates; restarting the server fully reverts everything
 
 ### `config.json`
 
-| Field | Default | Purpose |
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `true` | Master switch; `false` disables everything |
-| `dryRun` | `false` | Dry run: only count matches, do not patch templates or clear policies |
-| `disableKeys` | `true` | Make all keys uninsurable |
-| `disableContainers` | `true` | Make all storage containers uninsurable |
-| `disableExplicitTpls` | `true` | Make templates from `insure-targets.json` uninsurable |
-| `clearExistingPolicies` | `true` | Clear existing insurance policies on startup |
-| `writeReport` | `true` | Whether to write `report.json` |
-| `reportFile` | `"report.json"` | Report file name |
-| `auditTpls` | eTG-c, Propital | Audit items: their properties are snapshotted into the report for "was it changed?" checks |
-| `suspectNameHints` | `key` / `钥匙` / `ключ` | Keywords for the "looks like a key but did not match a key node" suspect list |
+| `enabled` | `true` | master switch; `false` disables everything (a change here, or via F12, needs a server restart) |
+| `dryRun` | `false` | dry run: count only, patch nothing, clear nothing |
+| `disableKeys` | `true` | keys non-insurable |
+| `disableContainers` | `true` | storage containers non-insurable (excluding the gear below) |
+| `disableExplicitTpls` | `true` | `insure-targets.json` list non-insurable |
+| `clearExistingPolicies` | `true` | clear existing insurance policies at startup |
+| `writeReport` | `true` | write `report.json` |
+| `reportFile` | `"report.json"` | report file name |
+| `auditTpls` | eTG-c, Propital | items whose property snapshot is written into the report for A/B comparison |
+| `suspectNameHints` | `key` / `钥匙` / `ключ` | keywords for the "looks like a key but did not hit a key node" suspect list |
+| `excludedContainerBases` | backpack / rig+armored rig / pockets base ids | container base classes that are **skipped** (backpack `5448e53e…`, rig `5448e528…`, pockets `557596e6…`) |
 
-> Keys absent from `config.json` fall back to the code defaults (for example the file ships without `dryRun`; add `"dryRun": true` yourself to try it out).
+> Keys absent from `config.json` use code defaults (e.g. add `"dryRun": true` yourself if you want a dry run).
+> Want backpacks and rigs blocked too? Set `excludedContainerBases` to `[]`.
 
-If unsure, set `dryRun` to `true` first, check the match counts in `report.json`, then turn it off.
+### In-game toggle (F12, optional)
+
+> ⚠️ **This toggle does not take effect immediately.** The mod reads `enabled` only once, at SPT
+> server **startup**. After changing it in F12 you must **restart the SPT server and re-login the
+> client**. F12 only writes the value to a file; it does **not** alter any data in the running game.
+
+With the client plugin installed: press `F12` in game → **NoInsureFilter Client** → "常规 Setting" → "启用禁保模块（改动需重启服务端才生效）" (default: on).
+
+- The toggle writes `enabled` into the server file `SPT_Runtime\user\mods\NoInsureFilter\config.json`;
+- It applies at the **next server start**, not in the current session;
+- The plugin reads the file value on startup, so the F12 state always matches the server side;
+- Not installing the plugin changes nothing: editing `enabled` in `config.json` by hand does the same job.
 
 ### Reading the startup log
 
-The server console prints a stats line such as:
-
 ```text
-scanned=... keys=... containers=... explicit=... newlyPatched=... disabledTotal=...
-cleared insurance ... pendingPolicies=... inRaidMarks=...
+[NoInsureFilter] pass 'OnLoad': scanned=5655 keys=279 containers=287 excludedGear=161 explicit=498 newlyPatched=498 disabledTotal=868
+[NoInsureFilter] cleared insurance for profile <id>: pendingPolicies=0 inRaidMarks=N
 ```
 
-- `disabledTotal` — number of templates that are uninsurable after this run
-- the `cleared insurance` line — how many profiles/policies were cleared
+| Field | Meaning |
+| --- | --- |
+| `scanned` | item templates scanned |
+| `keys` | templates classified as keys |
+| `containers` | container templates made non-insurable |
+| `excludedGear` | containers skipped because they hit `excludedContainerBases` (backpacks / rigs / pockets) |
+| `explicit` | explicit-list hits |
+| `newlyPatched` | templates newly rewritten this pass |
+| `disabledTotal` | total templates non-insurable after the pass |
+| `cleared insurance` | policy-cleanup result |
 
 ### `report.json`
 
-Overwritten on every startup with match counts, the suspect list (`suspects`), container roots (`containerRoots`) and property snapshots of the audit items. Look here first when asking "why can this thing still be insured?".
+Overwritten at each startup: hit counts (including `excludedContainerGear`), suspect list (`suspects`), container roots (`containerRoots`), and audited item snapshots. Check it first when something is still insurable.
 
-## Disabling / uninstalling
+## Disable / uninstall
 
-- Temporarily disable: set `enabled` to `false` in `config.json` and restart the server
-- Full uninstall: delete the whole `user\mods\NoInsureFilter\` folder and restart the server (templates revert to vanilla; already-cleared policies are not restored automatically)
+- Temporarily: set `enabled` to `false`, restart the server
+- Containers only: set `disableContainers` to `false`
+- Completely: delete `user\mods\NoInsureFilter\`, restart the server (templates revert; **cleared policies are not restored**)
+- Toggle plugin: delete `BepInEx\plugins\NoInsureFilter\`; the mod itself is unaffected
 
-## Using from source (no tags, no releases)
+## Build from source (no tags, no releases)
 
-**This repository publishes no Git tags and no Release / binary packages.** Just take the source and build it yourself:
+**This repository publishes no Git tags and no release binaries.** Grab the source and build it:
 
 ```bash
 git clone https://github.com/WS-CatGirl/SPT-NoInsureFilter.git
 cd SPT-NoInsureFilter
 
-# Looks for SPT_Runtime next to the repo by default; or point it at yours
+# looks for SPT_Runtime next to the repo by default; override with -p:SptDir
 dotnet build -c Release -p:SptDir="D:\SPT\SPT_Runtime"
 ```
 
-Output goes to `bin\Release\`: `NoInsureFilter.dll` + `config.json` + `insure-targets.json`; drop the whole folder into `SPT_Runtime\user\mods\`.
+Output in `bin\Release\`: `NoInsureFilter.dll` + `config.json` + `insure-targets.json`; copy the folder into `SPT_Runtime\user\mods\`.
 
 Requires the .NET 10 SDK (`TargetFramework=net10.0`).
 
-Why no releases: everything this mod does is driven by `config.json` and `insure-targets.json`, so the source itself is the only distributable. Building locally guarantees it matches your SPT version and avoids binary/source drift.
+The optional F12 toggle plugin builds separately:
 
-## How it works (brief)
+```bash
+dotnet build client/NoInsureFilter.Client/NoInsureFilter.Client.csproj -c Release -p:GameDir="D:\SPT"
+```
 
-- Entry point: `[Injectable(InjectionType.Singleton, OnLoadOrder.PostLoad)]` + `IOnLoad.OnLoadAsync`, after every mod has injected its items
-- Template table: injects `TemplateTable`; `Items` is a `Dictionary<MongoId, TemplateItem>`; `/client/items` serialises the in-memory table per request, so no cache rebuild is needed
-- Key detection: walks up `TemplateItem.Parent` until it hits a key node (Key / KeyMechanical / Keycard)
-- Container detection: any grid in `Properties.Grids` with `cellsH * cellsV > 0`
-- Safety net: `explicitTpls` in `insure-targets.json` covers items that are not a direct child of any container
+Output `NoInsureFilter.Client.dll` goes into `BepInEx\plugins\NoInsureFilter\`. Requires .NET SDK 8+ (`netstandard2.1`, matching the Unity 2022 managed assemblies shipped with the game) and references `BepInEx\core\BepInEx.dll` plus `EscapeFromTarkov_Data\Managed\UnityEngine*.dll`; `GameDir` defaults to "repo lives inside the SPT root".
+
+## How it works
+
+- Entry point: `[Injectable(InjectionType.Singleton, OnLoadOrder.PostLoad)]` + `IOnLoad.OnLoadAsync`
+- Template table: injects `TemplateTable`; `Items` is a `Dictionary<MongoId, TemplateItem>`; `/client/items` serializes the live table on every request, so memory edits need no cache rebuild
+- Keys: walk the `TemplateItem.Parent` ancestor chain; hitting Key / KeyMechanical / Keycard counts as a key (name-independent)
+- Containers: any grid with `cellsH * cellsV > 0`
+- Exclusion: if the ancestor chain hits `excludedContainerBases` (backpack / rig+armored rig / pockets), the whole classification is skipped — neither `containers` nor `explicit` matches it
+- Fallback: `explicitTpls` in `insure-targets.json` covers container contents that are not direct children of any container
 - Policy clearing: `InsuranceService.ResetInsurance(sessionId)` + `profile.InsuranceList.Clear()` + `SaveServer.SaveProfileAsync`
 
-Details: `docs/insure-research.md` (measured notes on SPT 4.1.6 server mod contracts and insurance resolution).
+See `docs/insure-research.md` for the measured SPT 4.1.6 server-mod contract and insurance mechanics.
 
 ## Compatibility
 
-- SPT 4.1.x (developed and verified against 4.1.6 / game 0.16.9.5)
-- If a client plugin rewrites `InsuranceDisabled` again, the UI may show it changed back; the server-side decision still wins
-- Interaction with "insurance restore" / "insurance cost" mods has not been verified one by one — check their logs when in doubt
+- SPT 4.1.x (developed and verified on 4.1.6, game 0.16.9.5)
+- A client-side plugin that rewrites `InsuranceDisabled` again may make the UI disagree; server-side rules still win
+- Not individually verified against insurance-restore / insurance-cost mods; read each mod's log when they conflict
+
+## FAQ
+
+**Why is my secure container non-insurable?** By design — all containers are blocked. Set `disableContainers` to `false` to release them.
+
+**Why can backpacks and rigs still be insured?** They are excluded by default via `excludedContainerBases`. Empty the array to block them too.
+
+**I changed the config and nothing happened.** Restart the server, and re-login on the client so it re-fetches `/client/items`.
+
+**I turned it on in F12 and nothing changed.** F12 only writes `enabled` to `config.json`; the mod reads it at the next server start. Restart the SPT server and re-login.
+
+**Does it modify my `items.json`?** No. Everything is in server memory; delete the mod and restart to revert.
 
 ## License
 
-MIT — see `LICENSE`.
-
-## Open-source notes
-
-- No keys, `.env`, logs or build artifacts are committed; `bin/`, `obj/` and `report.json` are filtered by `.gitignore`
-- `insure-targets.json` is generated by `tools/make_targets.py` and can be regenerated per SPT version
-- Commits are GPG-signed (`Good signature`); verify with `git log --show-signature`
+MIT, see `LICENSE`.

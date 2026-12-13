@@ -42,6 +42,17 @@ public sealed class ModConfig
     [
         "key", "钥匙", "ключ"
     ];
+
+    /// <summary>
+    /// Ancestor template ids that must never be treated as "containers".
+    /// Backpacks, chest rigs (including armored rigs) and pockets are worn gear, not loot cases.
+    /// </summary>
+    [JsonPropertyName("excludedContainerBases")] public List<string> ExcludedContainerBases { get; set; } =
+    [
+        "5448e53e4bdc2d60728b4567", // Backpack
+        "5448e5284bdc2dcb718b4567", // Chest rig / armored rig
+        "557596e64bdc2dc2118b4571"  // Pockets
+    ];
 }
 
 /// <summary>
@@ -83,6 +94,8 @@ public class NoInsureFilterMod : IOnLoad, IOnUpdate
     private TargetData _targets;
     private HashSet<string> _keyNodes = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _explicit = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _excludedBases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, bool> _excludeCache = new(StringComparer.OrdinalIgnoreCase);
 
     private int _updateTicks;
     private bool _initialPassDone;
@@ -114,6 +127,8 @@ public class NoInsureFilterMod : IOnLoad, IOnUpdate
 
         _keyNodes = new HashSet<string>(_targets.KeyNodes.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
         _explicit = new HashSet<string>(_targets.ExplicitTpls.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+        _excludedBases = new HashSet<string>((_config.ExcludedContainerBases ?? []).Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+        _excludeCache.Clear();
 
         if (!_config.Enabled)
         {
@@ -160,6 +175,7 @@ public class NoInsureFilterMod : IOnLoad, IOnUpdate
         public int ItemsScanned;
         public int KeyTemplates;
         public int ContainerTemplates;
+        public int ExcludedContainers;
         public int ExplicitTemplates;
         public int NewlyPatched;
         public int DisabledAfter;
@@ -198,13 +214,18 @@ public class NoInsureFilterMod : IOnLoad, IOnUpdate
 
             res.ItemsScanned++;
 
+            // Backpacks / rigs / pockets are worn gear: never disable them, neither as "containers"
+            // nor through the explicit list (which is generated from every gridded template).
+            var excludedGear = _excludedBases.Count > 0 && IsExcludedContainer(pair.Key, items);
+
             var isKey = _config.DisableKeys && IsKeyTemplate(pair.Key, items, keyCache);
-            var isContainer = _config.DisableContainers && IsContainerTemplate(item);
-            var isExplicit = _config.DisableExplicitTpls && _explicit.Contains(id);
+            var isContainer = _config.DisableContainers && !excludedGear && IsContainerTemplate(item);
+            var isExplicit = _config.DisableExplicitTpls && !excludedGear && _explicit.Contains(id);
 
             if (isKey) keyList.Add(id);
             if (isContainer) containerList.Add(id);
             if (isExplicit) explicitList.Add(id);
+            if (excludedGear && IsContainerTemplate(item)) res.ExcludedContainers++;
 
             var shouldDisable = isKey || isContainer || isExplicit;
             if (!shouldDisable)
@@ -269,12 +290,12 @@ public class NoInsureFilterMod : IOnLoad, IOnUpdate
         {
             _initialPassDone = true;
             _logger.Info(
-                $"[NoInsureFilter] pass '{label}': scanned={res.ItemsScanned} keys={res.KeyTemplates} containers={res.ContainerTemplates} explicit={res.ExplicitTemplates} newlyPatched={res.NewlyPatched} disabledTotal={res.DisabledAfter}",
+                $"[NoInsureFilter] pass '{label}': scanned={res.ItemsScanned} keys={res.KeyTemplates} containers={res.ContainerTemplates} excludedGear={res.ExcludedContainers} explicit={res.ExplicitTemplates} newlyPatched={res.NewlyPatched} disabledTotal={res.DisabledAfter}",
                 null);
         }
         else if (res.NewlyPatched > 0)
         {
-            _logger.Info($"[NoInsureFilter] pass '{label}': +{res.NewlyPatched} newly disabled (keys={res.KeyTemplates} containers={res.ContainerTemplates} explicit={res.ExplicitTemplates} disabledTotal={res.DisabledAfter})", null);
+            _logger.Info($"[NoInsureFilter] pass '{label}': +{res.NewlyPatched} newly disabled (keys={res.KeyTemplates} containers={res.ContainerTemplates} excludedGear={res.ExcludedContainers} explicit={res.ExplicitTemplates} disabledTotal={res.DisabledAfter})", null);
         }
 
         return res;
@@ -299,6 +320,51 @@ public class NoInsureFilterMod : IOnLoad, IOnUpdate
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// True when the template descends from a configured excluded base (backpack / rig / pockets).
+    /// </summary>
+    private bool IsExcludedContainer(MongoId id, Dictionary<MongoId, TemplateItem> items)
+    {
+        var idText = id.ToString();
+        if (_excludeCache.TryGetValue(idText, out var cached))
+        {
+            return cached;
+        }
+
+        var result = false;
+        var current = id;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (var depth = 0; depth < MaxAncestorDepth; depth++)
+        {
+            if (!seen.Add(current.ToString()))
+            {
+                break;
+            }
+
+            if (!items.TryGetValue(current, out var node) || node is null)
+            {
+                break;
+            }
+
+            if (_excludedBases.Contains(node.Id.ToString()))
+            {
+                result = true;
+                break;
+            }
+
+            if (node.Parent.IsEmpty)
+            {
+                break;
+            }
+
+            current = node.Parent;
+        }
+
+        _excludeCache[idText] = result;
+        return result;
     }
 
     private bool IsKeyTemplate(MongoId id, Dictionary<MongoId, TemplateItem> items, Dictionary<string, bool> cache)
@@ -498,6 +564,7 @@ public class NoInsureFilterMod : IOnLoad, IOnUpdate
                 itemsScanned = res.ItemsScanned,
                 keyTemplates = res.KeyTemplates,
                 containerTemplates = res.ContainerTemplates,
+                excludedContainerGear = res.ExcludedContainers,
                 explicitTemplates = res.ExplicitTemplates,
                 newlyPatched = res.NewlyPatched,
                 insuranceDisabledTotal = res.DisabledAfter,
@@ -619,13 +686,13 @@ public class NoInsureFilterMetadata : IModMetadata
 {
     public string ModGuid { get; init; } = "com.work.noinsurefilter";
     public string Name { get; init; } = "No Insure Filter";
-    public string Author { get; init; } = "work";
+    public string Author { get; init; } = "白丝小猫娘 <whitesocks_crs@outlook.com>";
     public List<string> Contributors { get; init; } = [];
     public SemanticVersioning.Version Version { get; init; } = SemanticVersioning.Version.Parse("0.1.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.0");
     public bool HasPrepatcher { get; init; }
     public List<string> Incompatibilities { get; init; } = [];
     public Dictionary<string, SemanticVersioning.Range> ModDependencies { get; init; } = [];
-    public string Url { get; init; } = "";
+    public string Url { get; init; } = "https://github.com/WS-CatGirl/SPT-NoInsureFilter";
     public string License { get; init; } = "MIT";
 }

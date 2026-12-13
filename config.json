@@ -14,5 +14,10 @@
     "key",
     "钥匙",
     "ключ"
+  ],
+  "excludedContainerBases": [
+    "5448e53e4bdc2d60728b4567",
+    "5448e5284bdc2dcb718b4567",
+    "557596e64bdc2dc2118b4571"
   ]
 }
