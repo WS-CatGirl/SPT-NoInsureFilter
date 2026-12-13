@@ -1,0 +1,10 @@
+{
+  "name": "No Insure Filter",
+  "author": "work",
+  "license": "MIT",
+  "version": "0.1.0",
+  "sptVersion": "~4.1.0",
+  "modGuid": "com.work.noinsurefilter",
+  "description": "把所有钥匙、所有带储物格的容器（含其内容模板）标记为不可投保，并在服务端启动时清空已有保单。",
+  "url": ""
+}

@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "disableKeys": true,
+  "disableContainers": true,
+  "disableExplicitTpls": true,
+  "clearExistingPolicies": true,
+  "writeReport": true,
+  "reportFile": "report.json",
+  "auditTpls": [
+    "5c0e534186f7747fa1419867",
+    "5c0e530286f7747fa1419862"
+  ],
+  "suspectNameHints": [
+    "key",
+    "钥匙",
+    "ключ"
+  ]
+}
