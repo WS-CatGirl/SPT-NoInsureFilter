@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 白丝小猫娘 <whitesocks_crs@outlook.com>
+
 """No Insure Filter - target list generator.
 
 Read-only analysis of an SPT server install: scans the item template database and

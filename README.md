@@ -46,3 +46,4 @@ dotnet build -c Release -p:SptDir="D:\SPT\SPT_Runtime"
 - 许可证：MIT（见 `LICENSE`）
 - 仓库里**没有任何**密钥、`.env`、日志或构建产物；`bin/`、`obj/`、`report.json` 均由 `.gitignore` 过滤
 - `insure-targets.json` 由 `tools/make_targets.py` 生成，可自行按版本重跑
+- 技术调研：`docs/insure-research.md`（SPT 4.1.6 服务端 mod 契约与投保判定机制的实测记录）

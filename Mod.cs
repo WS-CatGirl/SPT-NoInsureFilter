@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 白丝小猫娘 <whitesocks_crs@outlook.com>
+
 using System.Collections;
 using System.Globalization;
 using System.Reflection;

@@ -38,3 +38,7 @@ desktop.ini
 __pycache__/
 *.py[cod]
 *.pyo
+
+# ---- 本地提交信息（仅供 git commit -F 使用，不入库）----
+COMMIT_MSG.txt
+commit-*.txt
